@@ -5,7 +5,7 @@
 **Last updated:** December 25, 2026  
 **Android package:** `com.playgilla.gilla`  
 **Declared version:** `0.1.0`  
-**Code version (`versionCode`):** `513271`  
+**Code version (`versionCode`):** `513271` (previously inspected static APK; live Quest installation reports `515899` — see [Section 82](#82-quest-3s-runtime-snapshot-and-gilla-package-audit-december-25-2026))  
 **Reference device:** Meta Quest 3S  
 **Status:** Expanded static review including Android, Unity SerializedFiles, IL2CPP, native ARM64 ELF inspection, GILLA/LIV audio and streaming interfaces, GILLA integrity/moderation registrations, Meta Device Application Integrity SDK references, and instruction-level reconstruction of selected GMW routines; no exploitable vulnerability has been confirmed.
 
@@ -19,7 +19,7 @@
 
 - **Type:** Preliminary static analysis and artifact-level native binary review.
 - **Scope:** Android manifest and Java wrapper, Unity data files and serialized-object inventories, initialization registry, assembly inventory, IL2CPP metadata, ARM64 ELF libraries, GILLA integrity/moderation class registrations, Meta Device Application Integrity references and native exports, LIV/LCK telemetry endpoints, native microphone capture, Opus/WebRTC capabilities, LIV/LCK encoder, Echo Buffer and RTMP interfaces, dynamic relocations, GMW initialization and GOT interception, all three file-opening wrappers (`open`, `openat`, and `fopen`), APK path resolution, ZIP-entry reading, `GMW1` validation, metadata delivery through `memfd`, and static reconstruction of the cryptographic processing routines.
-- **Confirmed vulnerabilities:** None as of December 24, 2026.
+- **Confirmed vulnerabilities:** None as of December 25, 2026. The latest Quest 3S runtime checks identified configuration and process observations, not a demonstrated exploit.
 - **Next objective:** Obtain authorized source/method-body evidence or benign runtime traces to determine whether GILLA invokes Meta integrity APIs and how its own integrity, movement, network, item, and moderation components behave. APK signing-block/certificate binding and server-side validation also remain unresolved.
 
 ### About this repository
@@ -118,6 +118,7 @@ This README is intended for the root of a GitHub repository. Device-specific loc
 79. [GILLA Serialized Object Inventory, Script References, and Bundle Observations](#79-gilla-serialized-object-inventory-script-references-and-bundle-observations-december-24-2026)
 80. [GILLA Anticheat, Meta Device Application Integrity, and Native Telemetry Findings](#80-gilla-anticheat-meta-device-application-integrity-and-native-telemetry-findings-december-24-2026)
 81. [AssetRipper MonoScript Validation and Expanded GILLA Component Inventory](#81-assetripper-monoscript-validation-and-expanded-gilla-component-inventory-december-25-2026)
+82. [Quest 3S Runtime Snapshot and GILLA Package Audit](#82-quest-3s-runtime-snapshot-and-gilla-package-audit-december-25-2026)
 
 ### Appendices
 
@@ -6624,3 +6625,154 @@ The difference between `m_Name` and `m_ClassName` is preserved as observed; they
 - Clarified the difference between `MonoScript` (115), `MonoBehaviour` (114), serialized `m_ExecutionOrder`, and the runtime registry's `loadTypes`.
 - Documented why `m_PropertiesHash` values and name-based search results must not be interpreted as anticheat checksums or as complete reverse-reference evidence.
 - Reaffirmed that script-asset presence does not demonstrate method behavior, runtime invocation, server-side validation, or sanction logic.
+
+
+## 82. Quest 3S Runtime Snapshot and GILLA Package Audit (December 25, 2026)
+
+This section records read-only ADB and `dumpsys package` observations from the Meta Quest 3S during December 25, 2026. It supplements the earlier static artifact review. The installed APK was **not** pulled and compared during this pass, so these runtime observations must not be silently attributed to the older static APK. No application, kernel, or anticheat code was modified, and no exploit was demonstrated.
+
+### 82.1 Device, firmware, kernel, and security state
+
+| Field | Value observed | Interpretation / limitation |
+|---|---|---|
+| Device | Meta Quest 3S (user-identified test device) | Model was identified in the investigation context; this query set did not independently verify the model property. |
+| Build incremental | `4183210024500610` | Value returned by `ro.build.version.incremental`. |
+| Android security patch | `2026-10-08` | Value returned by `ro.build.version.security_patch`; it does not prove that every vendor-specific fix is present. |
+| Kernel | `Linux localhost 5.10.252-g3da587732ff5 #1 SMP PREEMPT Mon Dec 7 18:58:02 PST 2026 aarch64 Toybox` | Runtime string returned by `uname -a`. |
+| SELinux | `Enforcing` | Policy enforcement was enabled at query time. |
+| ADB identity | `uid=2000(shell) gid=2000(shell)`, context `u:r:shell:s0` | The ADB shell session was unprivileged. This does not determine the privilege state of every other process or kernel component. |
+
+### 82.2 Tiramisu / KernelSU log observations
+
+The supplied `logcat -b all` excerpt contained SELinux audit events attributed to `app=tir.am.isu`:
+
+- Repeated `avc: denied { search }` events for the directory `tests` on `dm-55`, labeled `shell_test_data_file`.
+- An `avc: denied { ioctl }` event for a pipe/FIFO object (`pipe:[1152864]`).
+- Source context `u:r:untrusted_app:s0:c153,c256,c512,c768`, with `permissive=0`.
+- Audit loss/rate-limit messages: `audit_lost=3951`, later `audit_lost=3959`, `audit_rate_limit=5`, `audit_backlog_limit=64`, and `rate limit exceeded`.
+
+The same excerpt contained kernel-tagged messages from KernelSU:
+
+```text
+KernelSU: newfstatat su->ksud!
+KernelSU: faccessat su->ksud!
+KernelSU: sys_execve su found
+KernelSU: ksu fd installed: 3 for pid ...
+KernelSU: ksu fd released
+```
+
+These are evidence of KernelSU-related log activity during the captured interval. They do **not** prove that GILLA invoked KernelSU, that GILLA executed in kernel mode, or that a new kernel vulnerability was triggered. The SELinux denials show that the recorded operations from the Tiramisu application context were blocked; they are not proof of a bypass or memory-corruption flaw. Audit-loss counters also mean the supplied excerpt is incomplete.
+
+Other messages in the excerpt (USB ADB FunctionFS reconnects/timeouts, camera/tracking telemetry, `syncboss_spi` warnings, and `FastPrintWriter`/Binder `EPIPE` during a system-server dump) were not linked to GILLA and must not be characterized as exploits without independent reproduction.
+
+### 82.3 GILLA process identity and runtime log filter
+
+The package manager listed `com.playgilla.gilla`. While GILLA was open, ADB returned PID `8924`:
+
+```text
+u0_a170  8924  3911  12069908  467280  0  S  com.playgilla.gilla
+```
+
+| Field | Observation |
+|---|---|
+| Package | `com.playgilla.gilla` |
+| PID | `8924` |
+| Android process UID name | `u0_a170` |
+| Parent PID | `3911` |
+| VSZ field in supplied `ps -A` output | `12069908` |
+| RSS field in supplied `ps -A` output | `467280` |
+| Process state | `S` |
+
+The process ran under an Android application UID in this snapshot, not the root UID. This is consistent with the app sandbox. It does not establish that the device lacks a separate root-capable kernel component; the KernelSU log messages must be evaluated independently.
+
+A PID-scoped query was run for `FATAL EXCEPTION`, `AndroidRuntime`, `Fatal signal`, `SIGSEGV`, `SIGABRT`, `ANR`, and `Exception`. It returned no matching lines. This only means that the selected patterns were not present in the available PID-scoped log buffer at query time. It is not proof that GILLA is free of bugs or vulnerabilities and does not replace native tombstone, crash-buffer, or longer-duration runtime review.
+
+### 82.4 Installed GILLA package metadata and build discrepancy
+
+The live device's `dumpsys package com.playgilla.gilla` output reported:
+
+| Field | Live device value |
+|---|---|
+| `versionName` | `0.1.0` |
+| `versionCode` | `515899` |
+| `minSdk` | `29` |
+| `targetSdk` | `34` |
+| `firstInstallTime` | `2026-11-30 16:11:06` |
+| `lastUpdateTime` | `2026-12-25 10:08:46` |
+
+**Build identity discrepancy:** the earlier static artifact review documents `versionCode=513271`, while the live device reports `versionCode=515899`. Both report `versionName=0.1.0`, which is not sufficient to establish that they are the same APK. Findings from the earlier static APK remain associated with that artifact until the live base/split APKs are pulled, hashed, signature-checked, and compared.
+
+`targetSdk=34` means the app targets Android API level 34; it does not prove that the headset itself runs Android 14.
+
+### 82.5 Package flags and requested permissions
+
+The package dump reported:
+
+```text
+pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]
+privatePkgFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE_VIA_SDK_VERSION ALLOW_AUDIO_PLAYBACK_CAPTURE PRIVATE_FLAG_ALLOW_NATIVE_HEAP_POINTER_TAGGING ]
+```
+
+The requested permissions in this live package dump were:
+
+- `android.permission.INTERNET`
+- `android.permission.ACCESS_NETWORK_STATE`
+- `android.permission.RECORD_AUDIO`
+- `android.permission.MODIFY_AUDIO_SETTINGS`
+
+The install-permission section reported `INTERNET`, `ACCESS_NETWORK_STATE`, and `MODIFY_AUDIO_SETTINGS` as granted. The runtime-permission section reported `RECORD_AUDIO: granted=true`, with `USER_SET` and user-sensitive flags.
+
+`ALLOW_AUDIO_PLAYBACK_CAPTURE` is recorded as a package/private flag. Its presence alone does not prove that GILLA records, transmits, or exposes audio during a session. Actual playback-capture behavior depends on Android audio-capture policy and application playback configuration.
+
+The live package permission list differs from the older decoded static manifest, which also listed `org.khronos.openxr.permission.OPENXR` and `org.khronos.openxr.permission.OPENXR_SYSTEM`. Verify the installed build's manifest before merging the two sets of findings.
+
+### 82.6 Component-export query — inconclusive
+
+The following filtered query was run:
+
+```powershell
+& $adbPath -s $serial shell dumpsys package com.playgilla.gilla |
+  Select-String -Pattern 'Activity Resolver Table|Service Resolver Table|Receiver Resolver Table|Provider Resolver Table|exported='
+```
+
+It returned only `Activity Resolver Table:`. This filter did **not** provide a complete inventory of activities, services, receivers, or providers, and it did not establish that no components are exported. Component exposure remains **unknown** until the installed APK manifest is decoded and each component's `android:exported`, intent filters, and permission guards are inspected.
+
+### 82.7 Security conclusions and evidence confidence
+
+| Question | Evidence from this pass | Status |
+|---|---|---|
+| Is the queried device running kernel `5.10.252-g3da587732ff5`? | `uname -a` output | Confirmed for the queried session. |
+| Was SELinux enforcing? | `getenforce` output | Confirmed for the queried session. |
+| Was the ADB shell root? | `id` reported `uid=2000(shell)` | No; ADB shell was unprivileged. |
+| Did KernelSU emit kernel log messages? | KernelSU-tagged messages | Log activity confirmed; exact module state and relationship to GILLA are not established by these lines alone. |
+| Did Tiramisu encounter SELinux denials? | `avc: denied` records attributed to `app=tir.am.isu` | Denials confirmed for the recorded operations. |
+| Was GILLA running as an app UID? | `ps -A` output for PID `8924` | Confirmed for the captured process snapshot. |
+| Did selected GILLA crash patterns appear? | PID-scoped `Select-String` returned no output | No matching lines found in the available buffer; not proof of absence of bugs or vulnerabilities. |
+| Does GILLA have an exploitable kernel path? | No exploit, crash reproduction, kernel fault, or vulnerable call path demonstrated | Not established. |
+| Can the anticheat be bypassed or fooled? | No controlled, authorized validation or reproducible result | Not established. |
+| Are exported Android components absent? | Resolver-table filter returned a heading only | Unknown; query was incomplete. |
+| Do earlier static findings apply to live `versionCode=515899`? | Older artifact says `513271`; live package says `515899` | Not established; compare artifacts first. |
+
+**Confirmed vulnerabilities from this runtime pass: zero.** The result is a stronger runtime baseline and a build-identity discrepancy to resolve, not evidence of kernel RCE or an anticheat bypass.
+
+### 82.8 Pending evidence and safe next steps
+
+1. Pull every path returned by `pm path com.playgilla.gilla` (base APK and split APKs) and calculate SHA-256 hashes without modifying the files.
+2. Verify signatures and certificate fingerprints with `apksigner verify --print-certs`; compare with an independently obtained official reference build where available.
+3. Decode the installed build's binary manifest and inventory all activities, services, receivers, and providers, including export state, intent filters, and required permissions.
+4. Keep the installed build (`versionCode=515899`) and the earlier static artifact (`versionCode=513271`) in separate evidence sets until identity and provenance are established.
+5. Preserve exact app version, firmware, timestamps, logs, reproduction conditions, and hashes for any reproducible security-relevant behavior; use an authorized disclosure channel.
+6. Do not treat KernelSU/Tiramisu logs, class names, permissions, missing log matches, or package flags as proof of a vulnerability. A kernel-level claim requires a reproducible security impact linked to an affected code path.
+
+The scope of this documentation is defensive validation and responsible disclosure. It does not provide instructions for exploiting the kernel, hiding privileged code, or evading GILLA's anticheat.
+
+### 82.9 Change log — December 25, 2026
+
+- Added the Quest 3S runtime baseline: build incremental `4183210024500610`, security patch `2026-10-08`, kernel `5.10.252-g3da587732ff5`, SELinux `Enforcing`, and ADB shell identity `uid=2000(shell)`.
+- Recorded Tiramisu-attributed SELinux denials, KernelSU-tagged log activity, and audit rate/backlog loss, with limits on their evidentiary meaning.
+- Recorded the GILLA process snapshot (`com.playgilla.gilla`, PID `8924`, UID name `u0_a170`) and the PID-scoped crash-pattern query with no matches.
+- Added live package metadata: `versionName=0.1.0`, `versionCode=515899`, `minSdk=29`, `targetSdk=34`, and installation/update timestamps.
+- Recorded package flags and four requested Android permissions with their reported grant states.
+- Marked the component-export query inconclusive rather than treating a resolver-table heading as proof that components are not exported.
+- Flagged the discrepancy between the older static artifact (`versionCode=513271`) and the live installation (`versionCode=515899`); artifact identity and signature comparison remain pending.
+- Reaffirmed that no kernel RCE, new kernel vulnerability, or GILLA anticheat bypass was demonstrated in this runtime pass.
